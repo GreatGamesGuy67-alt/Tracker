@@ -1,1 +1,64 @@
-fill this to use trainer.py
+name: Train Grape AI
+
+on:
+  workflow_dispatch: # Runs ONLY when manually triggered in the GitHub Actions tab
+
+permissions:
+  contents: write # Allows the workflow to commit the trained model JSON back to your repo
+
+jobs:
+  train-model:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CPU-only PyTorch
+        run: |
+          pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Run trainer.py (Live Epoch & Error Output)
+        id: train_step
+        run: |
+          set -o pipefail
+          echo "=== Starting Grape AI Training ===" >> $GITHUB_STEP_SUMMARY
+          # PYTHONUNBUFFERED=1 (-u) forces every epoch line and error to print live in real time
+          PYTHONUNBUFFERED=1 python -u trainer.py 2>&1 | tee training_output.log
+          EXIT_CODE=$?
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "::error::trainer.py failed with exit code $EXIT_CODE. Check the logs above for the full Python traceback."
+            echo "❌ **Training Failed** (Exit Code: $EXIT_CODE)" >> $GITHUB_STEP_SUMMARY
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            tail -n 30 training_output.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            exit $EXIT_CODE
+          else
+            echo "✅ **Training Completed Successfully**" >> $GITHUB_STEP_SUMMARY
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            grep -E "Loaded|Vocab size|Epoch|Prompt:|Generated response:|Exported" training_output.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Upload trained model and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: grape-ai-model-and-logs
+          path: |
+            models/grape_ai_model.json
+            training_output.log
+
+      - name: Commit trained weights back to repository
+        if: success()
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add models/grape_ai_model.json
+          git diff --staged --quiet || git commit -m "Update trained Grape AI model weights"
+          git push
